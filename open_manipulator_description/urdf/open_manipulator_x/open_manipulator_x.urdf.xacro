@@ -7,6 +7,14 @@
   <xacro:arg name="port_name" default="/dev/ttyUSB0" />
   <xacro:arg name="ros2_control_type" default="open_manipulator_x_position" />
 
+  <!-- Optional scene props. The sled is a static obstacle next to the base. -->
+  <xacro:arg name="add_sleigh" default="true" />
+  <xacro:arg name="sleigh_xyz" default="0 -0.06975 0.01" />
+  <xacro:arg name="sleigh_rpy" default="0 0 3.14159" />
+
+  <!-- The platform and sled meshes are millimetre CAD exports. -->
+  <xacro:property name="cad_scale" value="0.001 0.001 0.001"/>
+
   <xacro:include filename="$(find open_manipulator_description)/urdf/open_manipulator_x/open_manipulator_x_arm.urdf.xacro" />
   <xacro:include filename="$(find open_manipulator_description)/ros2_control/$(arg ros2_control_type).ros2_control.xacro" />
 
@@ -16,12 +24,15 @@
   <link name="base_link">
     <visual>
       <geometry>
-        <mesh filename="package://open_manipulator_description/meshes/platform/joseph.dae" scale="1 1 1"/>
+        <mesh filename="package://open_manipulator_description/meshes/platform/christmas_base.stl" scale="${cad_scale}"/>
       </geometry>
+      <material name="christmas_green">
+        <color rgba="0.09 0.36 0.16 1"/>
+      </material>
     </visual>
     <collision>
       <geometry>
-        <mesh filename="package://open_manipulator_description/meshes/platform/joseph.dae" scale="1 1 1"/>
+        <mesh filename="package://open_manipulator_description/meshes/platform/christmas_base.stl" scale="${cad_scale}"/>
       </geometry>
     </collision>
     <inertial>
@@ -35,6 +46,40 @@
     <child link="base_link"/>
     <origin xyz="0 0 0" rpy="1.5708 0 0"/>
   </joint>
+
+  <!-- Sled that delivers the presents. The mesh origin sits on its own bottom
+       face, off centre, so the visual/collision origin re-centres it on the
+       footprint. The joint origin is therefore the sled centre at table height. -->
+  <xacro:if value="$(arg add_sleigh)">
+    <link name="sleigh_link">
+      <visual>
+        <origin xyz="0.00156 -0.07373 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://open_manipulator_description/meshes/platform/sleigh.stl" scale="${cad_scale}"/>
+        </geometry>
+        <material name="sleigh_wood">
+          <color rgba="0.55 0.27 0.13 1"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="0.00156 -0.07373 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://open_manipulator_description/meshes/platform/sleigh.stl" scale="${cad_scale}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 0.0125" rpy="0 0 0"/>
+        <mass value="0.3"/>
+        <inertia ixx="0.00028" ixy="0.0" ixz="0.0" iyy="0.00052" iyz="0.0" izz="0.00077"/>
+      </inertial>
+    </link>
+
+    <joint name="world_to_sleigh" type="fixed">
+      <parent link="world"/>
+      <child link="sleigh_link"/>
+      <origin xyz="$(arg sleigh_xyz)" rpy="$(arg sleigh_rpy)"/>
+    </joint>
+  </xacro:if>
 
   <!-- Mount the OpenManipulator-X on top of the platform -->
   <joint name="base_to_arm" type="fixed">

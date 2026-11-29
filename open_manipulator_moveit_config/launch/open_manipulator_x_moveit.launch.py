@@ -54,6 +54,21 @@ def generate_launch_description():
             default_value="true",
             description="Whether to publish robot description semantic",
         ),
+        DeclareLaunchArgument(
+            "add_sleigh",
+            default_value="true",
+            description="Add the sleigh prop to the scene",
+        ),
+        DeclareLaunchArgument(
+            "sleigh_xyz",
+            default_value="0 -0.06975 0.01",
+            description="Sleigh centre pose in the world frame",
+        ),
+        DeclareLaunchArgument(
+            "sleigh_rpy",
+            default_value="0 0 3.14159",
+            description="Sleigh orientation in the world frame",
+        ),
     ]
 
     start_rviz = LaunchConfiguration("start_rviz")
@@ -62,13 +77,23 @@ def generate_launch_description():
     publish_robot_description_semantic = LaunchConfiguration(
         "publish_robot_description_semantic"
     )
+    add_sleigh = LaunchConfiguration("add_sleigh")
+    sleigh_xyz = LaunchConfiguration("sleigh_xyz")
+    sleigh_rpy = LaunchConfiguration("sleigh_rpy")
 
     moveit_config = (
         MoveItConfigsBuilder(
             robot_name="open_manipulator_x",
             package_name="open_manipulator_moveit_config",
         )
-        .robot_description(mappings={"use_sim": use_sim})
+        .robot_description(
+            mappings={
+                "use_sim": use_sim,
+                "add_sleigh": add_sleigh,
+                "sleigh_xyz": sleigh_xyz,
+                "sleigh_rpy": sleigh_rpy,
+            }
+        )
         .robot_description_semantic(
             str(Path("config") / "open_manipulator_x" / "open_manipulator_x.srdf")
         )

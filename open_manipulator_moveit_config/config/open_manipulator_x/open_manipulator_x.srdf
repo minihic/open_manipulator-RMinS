@@ -42,6 +42,9 @@
     <!--END EFFECTOR: Purpose: Represent information about an end effector.-->
     <end_effector name="end_effector" parent_link="link5" group="gripper" parent_group="arm"/>
     <!--DISABLE COLLISIONS: By default it is assumed that any link of the robot could potentially come into collision with any other link in the robot. This tag disables collision checking between a specified pair of links. -->
+    <!--The base platform and the sled are both fixed to the world link, so they
+        can never move relative to each other. Collisions with the arm stay enabled. -->
+    <disable_collisions link1="base_link" link2="sleigh_link" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="gripper_right_link" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="link4" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="link5" reason="Adjacent"/>

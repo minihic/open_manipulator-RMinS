@@ -76,6 +76,21 @@ def generate_launch_description():
             default_value='initial_positions.yaml',
             description='Path to the initial position file',
         ),
+        DeclareLaunchArgument(
+            'add_sleigh',
+            default_value='true',
+            description='Add the sleigh prop to the scene',
+        ),
+        DeclareLaunchArgument(
+            'sleigh_xyz',
+            default_value='0 -0.06975 0.01',
+            description='Sleigh centre pose in the world frame',
+        ),
+        DeclareLaunchArgument(
+            'sleigh_rpy',
+            default_value='0 0 3.14159',
+            description='Sleigh orientation in the world frame',
+        ),
     ]
 
     # Launch configurations
@@ -88,6 +103,9 @@ def generate_launch_description():
     init_position = LaunchConfiguration('init_position')
     ros2_control_type = LaunchConfiguration('ros2_control_type')
     init_position_file = LaunchConfiguration('init_position_file')
+    add_sleigh = LaunchConfiguration('add_sleigh')
+    sleigh_xyz = LaunchConfiguration('sleigh_xyz')
+    sleigh_rpy = LaunchConfiguration('sleigh_rpy')
 
     # Generate URDF file using xacro
     urdf_file = Command([
@@ -117,6 +135,17 @@ def generate_launch_description():
         ' ',
         'ros2_control_type:=',
         ros2_control_type,
+        ' ',
+        'add_sleigh:=',
+        add_sleigh,
+        ' ',
+        'sleigh_xyz:="',
+        sleigh_xyz,
+        '"',
+        ' ',
+        'sleigh_rpy:="',
+        sleigh_rpy,
+        '"',
     ])
 
     # Paths for configuration files
