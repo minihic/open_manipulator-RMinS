@@ -98,6 +98,11 @@ ros2 launch open_manipulator_moveit_config open_manipulator_x_moveit.launch.py \
     start_rviz:=true &
 moveit_pid=$!
 
+# The gifts are one-shot planning-scene objects: they spawn once MoveIt is up
+# and the process exits, so they are not part of the launch shutdown below.
+ros2 run open_manipulator_demos christmas_gifts --ros-args \
+    -p action:=spawn -p startup_delay_sec:=12.0 &
+
 # Ctrl-C arrives as SIGINT/SIGTERM to this script (see docker/run.sh), so the
 # arm is landed and the motors are released while the launches are alive.
 wait -n "$bringup_pid" "$moveit_pid"

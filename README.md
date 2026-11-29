@@ -26,11 +26,82 @@ built and run in the container.
 ## Robot
 
 - **Arm:** OpenManipulator-X (4 DOF + gripper), not the newer OMX variants.
-- **Base:** course platform (`meshes/platform/joseph.dae`) and the existing
-  `world -> base_link -> link1` transforms.
+- **Base:** Christmas platform (`meshes/platform/christmas_base.stl`) and the
+  existing `world -> base_link -> link1` transforms.
+- **Scene prop:** `meshes/platform/sleigh.stl` is mounted on the platform as the
+  `sleigh_link` link, fixed to `world`. The arm plans around it; only the
+  `base_link`/`sleigh_link` pair is excluded from collision checking.
+- **Gifts:** `gift1` (30x50x30 mm), `gift2` (25x35x25 mm) and `gift3`
+  (20x20x20 mm) are MoveIt collision objects that sit in the sled's three
+  locating slots. See [Gift boxes](#gift-boxes).
 - **Control:** U2D2 / Dynamixel hardware, `ros2_control`.
 - **Camera:** InnoMaker UVC camera, mounted on the gripper (mount transform to
   be calibrated).
+
+### Scene props
+
+Both platform meshes are millimetre CAD exports, so the URDF applies
+`scale="0.001 0.001 0.001"`. The sled pose is set from launch arguments, in the
+`world` frame, and defaults to its footprint centre resting on the platform
+between the two raised guide tracks (the tracks sit at `y = -0.1185..-0.1150`
+and `y = -0.0245..-0.0210`, leaving a 90.5 mm gap for the 90 mm sled):
+
+```bash
+# the defaults, spelled out: centred in the track gap, long axis along X,
+# nose pointing away from the arm
+ros2 launch open_manipulator_moveit_config open_manipulator_x_moveit.launch.py \
+  sleigh_xyz:="0 -0.06975 0.01" sleigh_rpy:="0 0 3.14159"
+
+# nose pointing towards the arm
+ros2 launch open_manipulator_moveit_config open_manipulator_x_moveit.launch.py \
+  sleigh_xyz:="0 -0.06975 0.01" sleigh_rpy:="0 0 0"
+
+# turn the sled a quarter turn so it spans the tracks instead of fitting between
+ros2 launch open_manipulator_moveit_config open_manipulator_x_moveit.launch.py \
+  sleigh_xyz:="0 -0.06975 0.01" sleigh_rpy:="0 0 1.5708"
+
+# hide the sled entirely
+ros2 launch open_manipulator_moveit_config open_manipulator_x_moveit.launch.py \
+  add_sleigh:=false
+```
+
+The same arguments work for `make bringup` via
+`open_manipulator_bringup/launch/open_manipulator_x.launch.py`.
+
+### Gift boxes
+
+`open_manipulator_demos christmas_gifts` publishes the three gifts into the
+planning scene as plain box collision objects, one per sled slot. Because they
+are ordinary MoveIt world objects rather than URDF links, the arm plans around
+them, they can be attached to the gripper while carried, and they can be put
+down again anywhere. `make run` spawns them ~12 s after MoveIt starts.
+
+```bash
+# put the gifts back into the sled slots (also re-centres them if moved)
+ros2 run open_manipulator_demos christmas_gifts --ros-args -p action:=spawn
+
+# grasp: attach a gift to the gripper so it travels with the arm
+ros2 run open_manipulator_demos christmas_gifts --ros-args \
+  -p action:=grab -p object_id:=gift1
+
+# place: detach and put it down at a new pose (position/quat in `frame_id`)
+ros2 run open_manipulator_demos christmas_gifts --ros-args \
+  -p action:=release -p object_id:=gift1 \
+  -p position:="[0.0, -0.2, 0.045]" -p quat_xyzw:="[0.0, 0.0, 0.0, 1.0]"
+
+# reposition an already-free gift without attaching it
+ros2 run open_manipulator_demos christmas_gifts --ros-args \
+  -p action:=move -p object_id:=gift2 -p position:="[0.0, -0.2, 0.033]"
+
+# remove them from the scene
+ros2 run open_manipulator_demos christmas_gifts --ros-args -p action:=clear
+```
+
+Leave `object_id` empty to act on all three. The gift sizes and starting slot
+positions live in `GIFTS` at the top of
+`open_manipulator_demos/open_manipulator_demos/examples/christmas_gifts.py`;
+the slot poses are measured from `sleigh.stl` and are resolved through the
+`sleigh_link` transform, so they follow `sleigh_xyz`/`sleigh_rpy`.
 
 ## Repository layout
 

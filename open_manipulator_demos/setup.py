@@ -27,6 +27,7 @@ setup(
             'ex_pose_goal = open_manipulator_demos.examples.ex_pose_goal:main',
             'ex_gripper = open_manipulator_demos.examples.ex_gripper:main',
             'ex_collision_primitive = open_manipulator_demos.examples.ex_collision_primitive:main',
+            'christmas_gifts = open_manipulator_demos.examples.christmas_gifts:main',
             'ex_utils_fixed = open_manipulator_demos.examples.utils_fixed:main',
         ],
     },
