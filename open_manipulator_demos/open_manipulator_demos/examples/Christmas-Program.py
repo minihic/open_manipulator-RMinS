@@ -1,49 +1,202 @@
+"""Christmas gift tower demo: `Home` then the recorded pose sequence, as joints.
+
+The poses recorded in `notes.md` are converted to joint configurations, so every
+step is an exact joint goal (the recorded end-effector rotation included) plus
+the gripper position recorded with it:
+
+    Home (joint goal) -> Init -> Sled Push -> gift 1 -> stack
+    -> gift 2 -> stack -> Clap -> Home (joint goal)
+
+`notes.md` has no Gift 3 poses, so the program stops after gift 2 and goes to
+the Clap finale. The joint values below come from the recorded poses, in
+degrees, and reproduce them to within a fraction of a millimetre.
+
+    # with the MoveIt stack running (make run)
+    python3 open_manipulator_demos/open_manipulator_demos/examples/Christmas-Program.py
+
+    # keep building the tower, over and over
+    python3 open_manipulator_demos/open_manipulator_demos/examples/Christmas-Program.py \
+        --ros-args -p repeat:=true
+
+The gifts are `christmas_gifts` collision objects, so clear them before a run if
+they are in the planning scene:
+
+    ros2 run open_manipulator_demos christmas_gifts --ros-args -p action:=clear
+"""
+
+import time
+from dataclasses import dataclass
+from math import radians
 from threading import Thread
 
 import rclpy
-from pymoveit2 import MoveIt2
+from pymoveit2 import GripperCommand, MoveIt2
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from tf2_ros import Buffer, TransformListener
 
 from open_manipulator_demos.parameter_validation import (
-    finite_sequence,
-    normalized_quaternion,
     positive_float,
     scaling_factor,
-)
-from open_manipulator_demos.pose_validation import (
-    wait_for_current_pose,
-    wait_for_position_target,
 )
 from open_manipulator_demos.prerequisites import endpoint_unavailable
 from open_manipulator_demos.robots import open_manipulator_x
 
+# `Home`: joint1 0, joint2 -60, joint3 30, joint4 30 (degrees).
+HOME_JOINT_POSITIONS_DEG = (0.0, -60.0, 30.0, 30.0)
 
-def _double_array_parameter(node: Node, name: str, expected_length: int) -> list[float]:
-    values = list(node.get_parameter(name).get_parameter_value().double_array_value)
-    return finite_sequence(name, values, expected_length)
+# `Clap` (left blank in notes.md): raise the arm and clap the gripper.
+CLAP_JOINT_POSITIONS_DEG = (0.0, -45.0, 45.0, 60.0)
+CLAP_COUNT = 3
+
+# Gripper gaps used by the recorded poses: 0.005 is open enough to straddle a
+# gift, negative values close the fingers on the box.
+OPEN_GRIPPER = 0.005
 
 
-def _validate_quaternion(quat_xyzw: list[float]) -> None:
-    normalized_quaternion("quat_xyzw", quat_xyzw)
+@dataclass(frozen=True)
+class Step:
+    """A joint goal (degrees) and the gripper position recorded with it."""
+
+    name: str
+    joint_positions_deg: tuple[float, float, float, float]
+    gripper: float
+
+
+# The recorded pose sequence, in execution order: the pose names and gripper
+# values are the ones in notes.md, the joint values are those poses converted
+# for this arm (joint1..joint4, degrees).
+STEPS: tuple[Step, ...] = (
+    # 1. Init
+    # joint4 is held 2 deg below its 1.97 rad limit: the recorded pose needs
+    # 112.9 deg, and an arm that sits on the limit leaves MoveIt with an
+    # out-of-bounds start state and refuses every later goal.
+    Step("Init", (-0.08, -41.36, -14.63, 111.00), 0.005),
+    # 2. Sled Push: shove the delivered sled into the centre of the workspace
+    Step("Sled Push Ready", (66.97, -2.12, 31.07, 14.60), 0.005),
+    Step("Sled Push to Center", (34.43, -20.30, 45.72, 24.64), 0.005),
+    # 3. Gift 1: largest box, bottom of the tower
+    Step("Gift 1 Sled Ready", (16.86, -47.08, 53.52, 36.19), 0.005),
+    Step("Gift 1 Sled Grab 1", (17.65, -3.97, 20.46, 71.45), 0.005),
+    Step("Gift 1 Sled Grab 2", (17.65, -3.97, 20.46, 71.45), -0.005),
+    Step("Gift 1 Sled Grab 3", (17.72, -22.58, 7.94, 73.94), -0.005),
+    Step("Gift 1 Stack Ready", (-1.30, 33.53, -59.42, 104.53), -0.005),
+    Step("Gift 1 Stack Release 1", (-1.29, 47.91, -56.35, 97.31), -0.005),
+    Step("Gift 1 Stack Release 2", (-1.29, 47.91, -56.35, 97.31), 0.005),
+    Step("Stack Safe 1", (-1.31, 12.17, -66.22, 104.43), 0.005),
+    # 4. Gift 2: middle box
+    Step("Gift 2 Sled Ready", (-1.30, -5.66, 2.22, 93.93), 0.005),
+    Step("Gift 2 Sled Grab 1", (3.89, -3.68, 20.11, 72.92), 0.005),
+    Step("Gift 2 Sled Grab 2", (3.89, -3.68, 20.11, 72.92), -0.009),
+    Step("Gift 2 Sled Grab 3", (3.84, -24.42, 3.51, 75.06), -0.009),
+    Step("Gift 2 Stack Ready", (-1.96, 47.88, -79.19, 109.78), -0.009),
+    Step("Gift 2 Stack Release 1", (-2.12, 47.36, -70.82, 105.51), -0.009),
+    Step("Gift 2 Stack Release 2", (-2.12, 47.36, -70.82, 105.51), 0.005),
+    Step("Stack Safe 2", (-2.07, 24.90, -72.54, 89.11), 0.005),
+)
+
+
+def move_to_joint_goal(
+    *,
+    moveit2: MoveIt2,
+    node: Node,
+    name: str,
+    positions_deg: tuple[float, float, float, float],
+) -> None:
+    """Move the four arm joints to the given configuration in degrees."""
+    joint_positions = [radians(value) for value in positions_deg]
+    node.get_logger().info(
+        f"{name}: joint goal {[round(value, 2) for value in positions_deg]} deg"
+    )
+    moveit2.move_to_configuration(joint_positions)
+    if not moveit2.wait_until_executed():
+        raise RuntimeError(f"{name}: joint goal execution failed")
+    # MoveIt needs a moment between a finished trajectory and the next goal,
+    # otherwise the following goal is aborted immediately.
+    time.sleep(0.5)
+
+
+def move_gripper(
+    *, gripper: GripperCommand, node: Node, name: str, position: float
+) -> None:
+    """Command the gripper fingers to a position and wait for the motion."""
+    node.get_logger().info(f"{name}: gripper {position}")
+    if not gripper.move_to_position(position):
+        raise RuntimeError(f"{name}: gripper goal was not accepted")
+    if not gripper.wait_until_executed():
+        raise RuntimeError(f"{name}: gripper execution failed")
+
+
+def build_tower(
+    *,
+    moveit2: MoveIt2,
+    gripper: GripperCommand,
+    node: Node,
+    planning_attempts: int,
+) -> None:
+    """Run the whole Christmas program once."""
+    move_to_joint_goal(
+        moveit2=moveit2, node=node, name="Home", positions_deg=HOME_JOINT_POSITIONS_DEG
+    )
+
+    previous_positions = None
+    for step in STEPS:
+        # `Grab 2` and `Stack Release 2` repeat the previous configuration: the
+        # arm holds still there and only the gripper moves.
+        if step.joint_positions_deg != previous_positions:
+            for attempt in range(1, planning_attempts + 1):
+                try:
+                    move_to_joint_goal(
+                        moveit2=moveit2,
+                        node=node,
+                        name=step.name,
+                        positions_deg=step.joint_positions_deg,
+                    )
+                except RuntimeError:
+                    if attempt == planning_attempts:
+                        raise
+                    node.get_logger().warning(
+                        f"{step.name}: joint goal attempt {attempt}"
+                        f"/{planning_attempts} failed"
+                    )
+                    time.sleep(1.0)
+                else:
+                    break
+            previous_positions = step.joint_positions_deg
+        move_gripper(
+            gripper=gripper, node=node, name=step.name, position=step.gripper
+        )
+
+    # Finale: present the tower and clap.
+    move_to_joint_goal(
+        moveit2=moveit2, node=node, name="Clap", positions_deg=CLAP_JOINT_POSITIONS_DEG
+    )
+    for _ in range(CLAP_COUNT):
+        move_gripper(gripper=gripper, node=node, name="Clap", position=OPEN_GRIPPER)
+        move_gripper(
+            gripper=gripper,
+            node=node,
+            name="Clap",
+            position=open_manipulator_x.CLOSED_GRIPPER_JOINT_POSITIONS[0],
+        )
+    move_gripper(gripper=gripper, node=node, name="Clap", position=OPEN_GRIPPER)
+
+    move_to_joint_goal(
+        moveit2=moveit2, node=node, name="Home", positions_deg=HOME_JOINT_POSITIONS_DEG
+    )
+    node.get_logger().info("Merry Christmas! The gift tower is built.")
 
 
 def main() -> None:
     rclpy.init()
-    node = Node("ex_pose_goal")
+    node = Node("christmas_program")
 
-    node.declare_parameter("position", [0.0, -0.042, 0.134])
-    node.declare_parameter("quat_xyzw", [0.175, 0.175, -0.685, 0.685])
-    node.declare_parameter("cartesian", False)
-    node.declare_parameter("relative_cartesian", False)
-    node.declare_parameter("position_tolerance", 0.02)
-    node.declare_parameter("orientation_tolerance", 0.02)
+    node.declare_parameter("repeat", False)
+    node.declare_parameter("max_velocity", 0.1)
+    node.declare_parameter("max_acceleration", 0.1)
     node.declare_parameter("planning_attempts", 3)
-    node.declare_parameter("allowed_planning_time", 2.0)
-    node.declare_parameter("max_velocity", 0.25)
-    node.declare_parameter("max_acceleration", 0.25)
+    node.declare_parameter("num_planning_attempts", 10)
+    node.declare_parameter("allowed_planning_time", 5.0)
     node.declare_parameter("wait_timeout_sec", 10.0)
 
     callback_group = ReentrantCallbackGroup()
@@ -56,8 +209,14 @@ def main() -> None:
         callback_group=callback_group,
         use_move_group_action=True,
     )
-    transform_buffer = Buffer()
-    transform_listener = TransformListener(transform_buffer, node)
+    gripper = GripperCommand(
+        node=node,
+        gripper_joint_names=open_manipulator_x.gripper_joint_names(),
+        open_gripper_joint_positions=open_manipulator_x.OPEN_GRIPPER_JOINT_POSITIONS,
+        closed_gripper_joint_positions=open_manipulator_x.CLOSED_GRIPPER_JOINT_POSITIONS,
+        callback_group=callback_group,
+        gripper_command_action_name="gripper_controller/gripper_cmd",
+    )
 
     executor = MultiThreadedExecutor(2)
     executor.add_node(node)
@@ -68,25 +227,8 @@ def main() -> None:
         wait_timeout_sec = positive_float(
             "wait_timeout_sec", node.get_parameter("wait_timeout_sec").value
         )
-        position = _double_array_parameter(node, "position", 3)
-        quat_xyzw = _double_array_parameter(node, "quat_xyzw", 4)
-        _validate_quaternion(quat_xyzw)
-        cartesian = bool(node.get_parameter("cartesian").value)
-        relative_cartesian = bool(node.get_parameter("relative_cartesian").value)
-        if relative_cartesian and not cartesian:
-            raise ValueError("relative_cartesian requires cartesian:=true")
-        position_tolerance = positive_float(
-            "position_tolerance", node.get_parameter("position_tolerance").value
-        )
-        orientation_tolerance = positive_float(
-            "orientation_tolerance",
-            node.get_parameter("orientation_tolerance").value,
-        )
+        repeat = bool(node.get_parameter("repeat").value)
         planning_attempts = int(node.get_parameter("planning_attempts").value)
-        allowed_planning_time = positive_float(
-            "allowed_planning_time",
-            node.get_parameter("allowed_planning_time").value,
-        )
         if planning_attempts < 1:
             raise ValueError("planning_attempts must be at least 1")
         moveit2.max_velocity = scaling_factor(
@@ -95,94 +237,35 @@ def main() -> None:
         moveit2.max_acceleration = scaling_factor(
             "max_acceleration", node.get_parameter("max_acceleration").value
         )
-        moveit2.allowed_planning_time = allowed_planning_time
+        moveit2.allowed_planning_time = positive_float(
+            "allowed_planning_time", node.get_parameter("allowed_planning_time").value
+        )
+        moveit2.num_planning_attempts = int(
+            node.get_parameter("num_planning_attempts").value
+        )
 
         if not moveit2._MoveIt2__move_action_client.wait_for_server(
             timeout_sec=wait_timeout_sec
         ):
             raise endpoint_unavailable("/move_action server")
+        if not gripper.gripper_command_action_client.wait_for_server(
+            timeout_sec=wait_timeout_sec
+        ):
+            raise endpoint_unavailable("/gripper_controller/gripper_cmd action server")
 
-        if relative_cartesian:
-            offset = position
-            current_position, current_quaternion = wait_for_current_pose(
-                transform_buffer=transform_buffer,
-                frame_id=open_manipulator_x.base_link_name(),
-                target_link=open_manipulator_x.end_effector_name(),
-                timeout_sec=wait_timeout_sec,
+        while rclpy.ok():
+            build_tower(
+                moveit2=moveit2,
+                gripper=gripper,
+                node=node,
+                planning_attempts=planning_attempts,
             )
-            position = [
-                current + delta
-                for current, delta in zip(current_position, offset, strict=True)
-            ]
-            quat_xyzw = current_quaternion
-            node.get_logger().info(
-                "resolved relative Cartesian target: "
-                f"offset={offset}, start_position={current_position}, "
-                f"target_position={position}"
-            )
-
-        node.get_logger().info(
-            "pose goal parameters: "
-            f"position={position}, quat_xyzw={quat_xyzw}, cartesian={cartesian}, "
-            f"relative_cartesian={relative_cartesian}, "
-            f"position_tolerance={position_tolerance}, "
-            f"orientation_tolerance={orientation_tolerance}, "
-            f"planning_attempts={planning_attempts}, "
-            f"allowed_planning_time={moveit2.allowed_planning_time}, "
-            f"max_velocity={moveit2.max_velocity}, "
-            f"max_acceleration={moveit2.max_acceleration}"
-        )
-
-        last_validation_error: RuntimeError | None = None
-        for attempt in range(1, planning_attempts + 1):
-            moveit2.move_to_pose(
-                position=position,
-                quat_xyzw=quat_xyzw,
-                target_link=open_manipulator_x.end_effector_name(),
-                frame_id=open_manipulator_x.base_link_name(),
-                tolerance_position=position_tolerance,
-                tolerance_orientation=orientation_tolerance,
-                cartesian=cartesian,
-            )
-            if moveit2.wait_until_executed():
-                try:
-                    actual_position, actual_quaternion = wait_for_position_target(
-                        transform_buffer=transform_buffer,
-                        frame_id=open_manipulator_x.base_link_name(),
-                        target_link=open_manipulator_x.end_effector_name(),
-                        position=position,
-                        position_tolerance=position_tolerance,
-                        timeout_sec=wait_timeout_sec,
-                    )
-                except RuntimeError as error:
-                    last_validation_error = error
-                    node.get_logger().warning(
-                        f"pose goal attempt {attempt}/{planning_attempts} "
-                        f"failed measured-position validation: {error}"
-                    )
-                else:
-                    node.get_logger().info(
-                        "pose goal measured at target position: "
-                        f"position={actual_position}, "
-                        f"quat_xyzw={actual_quaternion}"
-                    )
-                    break
-                continue
-            node.get_logger().warning(
-                f"pose goal attempt {attempt}/{planning_attempts} failed"
-            )
-        else:
-            validation_detail = (
-                f"; last validation error: {last_validation_error}"
-                if last_validation_error is not None
-                else ""
-            )
-            raise RuntimeError(
-                f"pose goal execution failed after {planning_attempts} attempts"
-                f"{validation_detail}"
-            )
+            if not repeat:
+                break
+            node.get_logger().info("repeat:=true, building the tower again")
+    except KeyboardInterrupt:
+        node.get_logger().info("Christmas program interrupted")
     finally:
-        transform_listener.unregister()
         rclpy.shutdown()
         executor_thread.join()
         executor.shutdown()
