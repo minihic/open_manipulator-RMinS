@@ -73,8 +73,8 @@ STEPS: tuple[Step, ...] = (
     # out-of-bounds start state and refuses every later goal.
     Step("Init", (-0.08, -41.36, -14.63, 111.00), 0.005),
     # 2. Sled Push: shove the delivered sled into the centre of the workspace
-    Step("Sled Push Ready", (66.97, -2.12, 31.07, 14.60), 0.005),
-    Step("Sled Push to Center", (34.43, -20.30, 45.72, 24.64), 0.005),
+    # Step("Sled Push Ready", (66.97, -2.12, 31.07, 14.60), 0.005),
+    # Step("Sled Push to Center", (34.43, -20.30, 45.72, 24.64), 0.005),
     # 3. Gift 1: largest box, bottom of the tower
     Step("Gift 1 Sled Ready", (16.86, -47.08, 53.52, 36.19), 0.005),
     Step("Gift 1 Sled Grab 1", (17.65, -3.97, 20.46, 71.45), 0.005),
@@ -93,6 +93,15 @@ STEPS: tuple[Step, ...] = (
     Step("Gift 2 Stack Release 1", (-2.12, 47.36, -70.82, 105.51), -0.009),
     Step("Gift 2 Stack Release 2", (-2.12, 47.36, -70.82, 105.51), 0.005),
     Step("Stack Safe 2", (-2.07, 24.90, -72.54, 89.11), 0.005),
+    # 5. Gift 3: small box
+    Step("Gift 3 Sled Ready", (-20, -28, 24, 64), 0.005),
+    Step("Gift 3 Sled Grab 1", (-20, -13, 27, 63), 0.005),
+    Step("Gift 3 Sled Grab 2", (-20, -13, 27, 63), -0.009),
+    Step("Gift 3 Sled Grab 3", (-20, -28, 24, 64), -0.009),
+    Step("Gift 3 Stack Ready", (-2, 22, -46, 87), -0.009),
+    Step("Gift 3 Stack Release 1", (-2, 26, -44, 87), -0.009),
+    Step("Gift 3 Stack Release 2", (-2, 26, -44, 87), 0.005),
+    Step("Stack Safe 3", (-2, 8, -43, 98), 0.005),
 )
 
 
@@ -127,6 +136,34 @@ def move_gripper(
         raise RuntimeError(f"{name}: gripper execution failed")
 
 
+def move_to_joint_goal_with_retries(
+    *,
+    moveit2: MoveIt2,
+    node: Node,
+    name: str,
+    positions_deg: tuple[float, float, float, float],
+    planning_attempts: int,
+) -> None:
+    """Move the arm, retrying goals MoveIt aborts right after a trajectory."""
+    for attempt in range(1, planning_attempts + 1):
+        try:
+            move_to_joint_goal(
+                moveit2=moveit2,
+                node=node,
+                name=name,
+                positions_deg=positions_deg,
+            )
+        except RuntimeError:
+            if attempt == planning_attempts:
+                raise
+            node.get_logger().warning(
+                f"{name}: joint goal attempt {attempt}/{planning_attempts} failed"
+            )
+            time.sleep(1.0)
+        else:
+            return
+
+
 def build_tower(
     *,
     moveit2: MoveIt2,
@@ -135,8 +172,12 @@ def build_tower(
     planning_attempts: int,
 ) -> None:
     """Run the whole Christmas program once."""
-    move_to_joint_goal(
-        moveit2=moveit2, node=node, name="Home", positions_deg=HOME_JOINT_POSITIONS_DEG
+    move_to_joint_goal_with_retries(
+        moveit2=moveit2,
+        node=node,
+        name="Home",
+        positions_deg=HOME_JOINT_POSITIONS_DEG,
+        planning_attempts=planning_attempts,
     )
 
     previous_positions = None
@@ -144,32 +185,25 @@ def build_tower(
         # `Grab 2` and `Stack Release 2` repeat the previous configuration: the
         # arm holds still there and only the gripper moves.
         if step.joint_positions_deg != previous_positions:
-            for attempt in range(1, planning_attempts + 1):
-                try:
-                    move_to_joint_goal(
-                        moveit2=moveit2,
-                        node=node,
-                        name=step.name,
-                        positions_deg=step.joint_positions_deg,
-                    )
-                except RuntimeError:
-                    if attempt == planning_attempts:
-                        raise
-                    node.get_logger().warning(
-                        f"{step.name}: joint goal attempt {attempt}"
-                        f"/{planning_attempts} failed"
-                    )
-                    time.sleep(1.0)
-                else:
-                    break
+            move_to_joint_goal_with_retries(
+                moveit2=moveit2,
+                node=node,
+                name=step.name,
+                positions_deg=step.joint_positions_deg,
+                planning_attempts=planning_attempts,
+            )
             previous_positions = step.joint_positions_deg
         move_gripper(
             gripper=gripper, node=node, name=step.name, position=step.gripper
         )
 
     # Finale: present the tower and clap.
-    move_to_joint_goal(
-        moveit2=moveit2, node=node, name="Clap", positions_deg=CLAP_JOINT_POSITIONS_DEG
+    move_to_joint_goal_with_retries(
+        moveit2=moveit2,
+        node=node,
+        name="Clap",
+        positions_deg=CLAP_JOINT_POSITIONS_DEG,
+        planning_attempts=planning_attempts,
     )
     for _ in range(CLAP_COUNT):
         move_gripper(gripper=gripper, node=node, name="Clap", position=OPEN_GRIPPER)
@@ -181,8 +215,12 @@ def build_tower(
         )
     move_gripper(gripper=gripper, node=node, name="Clap", position=OPEN_GRIPPER)
 
-    move_to_joint_goal(
-        moveit2=moveit2, node=node, name="Home", positions_deg=HOME_JOINT_POSITIONS_DEG
+    move_to_joint_goal_with_retries(
+        moveit2=moveit2,
+        node=node,
+        name="Home",
+        positions_deg=HOME_JOINT_POSITIONS_DEG,
+        planning_attempts=planning_attempts,
     )
     node.get_logger().info("Merry Christmas! The gift tower is built.")
 

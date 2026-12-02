@@ -45,6 +45,11 @@
     <!--The base platform and the sled are both fixed to the world link, so they
         can never move relative to each other. Collisions with the arm stay enabled. -->
     <disable_collisions link1="base_link" link2="sleigh_link" reason="Never"/>
+    <!-- The gifts sit in the sled slots, so the fingers and the last arm link
+         have to enter the sled tray to pick them up. -->
+    <disable_collisions link1="sleigh_link" link2="link5" reason="Never"/>
+    <disable_collisions link1="sleigh_link" link2="gripper_left_link" reason="Never"/>
+    <disable_collisions link1="sleigh_link" link2="gripper_right_link" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="gripper_right_link" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="link4" reason="Never"/>
     <disable_collisions link1="gripper_left_link" link2="link5" reason="Adjacent"/>
