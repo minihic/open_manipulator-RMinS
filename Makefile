@@ -10,7 +10,7 @@ EXEC := $(COMPOSE) exec -T ros bash -lc
 ROS_SETUP := source /opt/ros/jazzy/setup.bash && source /workspace/install/setup.bash
 
 .PHONY: init doctor pull build up run shell build-ws bringup moveit moveit-gui \
-	moveit-headless gui-setup arm-shutdown ps logs config down clean
+	moveit-headless gui-setup arm-shutdown ps logs config down clean christmas
 
 init:
 	@if [ -f $(ENV_FILE) ]; then \
@@ -89,6 +89,11 @@ arm-shutdown:
 		$(EXEC) '/workspace/src/open_manipulator/docker/arm_shutdown.sh' \
 			|| echo "warning: arm shutdown reported an error"; \
 	fi
+
+# Runs the Christmas program with the Sleigh Ride track playing on this machine.
+# The arm stack (`make run`) has to be up already.
+christmas: up
+	@./docker/run_christmas.sh $(CHRISTMAS_ARGS)
 
 ps:
 	$(COMPOSE) ps
