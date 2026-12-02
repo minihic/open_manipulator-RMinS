@@ -98,6 +98,8 @@ STEPS: tuple[Step, ...] = (
     Step("Stack Safe 3", (-2, 8, -43, 98), 0.005),
     Step("Stack Show", (-50, -30, 30, 0), 0.005),
     Step("Stack Show", (50, -30, 30, 0), 0.005),
+    Step("Stack Show", (-50, -30, 30, 0), 0.005),
+    Step("Stack Show", (50, -30, 30, 0), 0.005),
     Step("Stack Show", (0, -86, 68, 48), 0.005),
 
 )
