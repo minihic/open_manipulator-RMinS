@@ -1,29 +1,3 @@
-"""Christmas gift tower demo: `Home` then the recorded pose sequence, as joints.
-
-The poses recorded in `notes.md` are converted to joint configurations, so every
-step is an exact joint goal (the recorded end-effector rotation included) plus
-the gripper position recorded with it:
-
-    Home (joint goal) -> Init -> Sled Push -> gift 1 -> stack
-    -> gift 2 -> stack -> Clap -> Home (joint goal)
-
-`notes.md` has no Gift 3 poses, so the program stops after gift 2 and goes to
-the Clap finale. The joint values below come from the recorded poses, in
-degrees, and reproduce them to within a fraction of a millimetre.
-
-    # with the MoveIt stack running (make run)
-    python3 open_manipulator_demos/open_manipulator_demos/examples/Christmas-Program.py
-
-    # keep building the tower, over and over
-    python3 open_manipulator_demos/open_manipulator_demos/examples/Christmas-Program.py \
-        --ros-args -p repeat:=true
-
-The gifts are `christmas_gifts` collision objects, so clear them before a run if
-they are in the planning scene:
-
-    ros2 run open_manipulator_demos christmas_gifts --ros-args -p action:=clear
-"""
-
 import time
 from dataclasses import dataclass
 from math import radians
@@ -47,16 +21,9 @@ from open_manipulator_demos.robots import open_manipulator_x
 
 HOME_JOINT_POSITIONS_DEG = (0.0, -60.0, 30.0, 30.0)
 
-# Pose goals are given in the `base_link` frame, like the poses in notes.md.
 FRAME_ID = "base_link"
-
-# `Clap` (blank in notes.md): present the tower and clap the gripper. It is a
-# pose goal in the `base_link` frame, so any reachable end-effector pose works
-# here - this one is the recorded `Stack Safe 1` pose. Keep it different from
-# the pose the arm is already holding (planning to the current pose fails).
 CLAP_POSITION = (-0.004, 0.242, 0.061)
 CLAP_QUAT_XYZW = (-0.232, -0.247, -0.668, 0.662)
-# The same pose as joints, used if MoveIt cannot plan the pose goal.
 CLAP_FALLBACK_JOINT_POSITIONS_DEG = (-1.31, 12.17, -66.22, 104.43)
 CLAP_COUNT = 10
 
@@ -101,7 +68,6 @@ STEPS: tuple[Step, ...] = (
     Step("Stack Show", (-50, -30, 30, 0), 0.005),
     Step("Stack Show", (50, -30, 30, 0), 0.005),
     Step("Stack Show", (0, -86, 68, 48), 0.005),
-
 )
 
 
@@ -154,7 +120,6 @@ def move_to_joint_goal(
     name: str,
     positions_deg: tuple[float, float, float, float],
 ) -> None:
-    """Move the four arm joints to the given configuration in degrees."""
     joint_positions = [radians(value) for value in positions_deg]
     node.get_logger().info(
         f"{name}: joint goal {[round(value, 2) for value in positions_deg]} deg"
@@ -162,15 +127,12 @@ def move_to_joint_goal(
     moveit2.move_to_configuration(joint_positions)
     if not moveit2.wait_until_executed():
         raise RuntimeError(f"{name}: joint goal execution failed")
-    # MoveIt needs a moment between a finished trajectory and the next goal,
-    # otherwise the following goal is aborted immediately.
     time.sleep(0.5)
 
 
 def move_gripper(
     *, gripper: GripperCommand, node: Node, name: str, position: float
 ) -> None:
-    """Command the gripper fingers to a position and wait for the motion."""
     node.get_logger().info(f"{name}: gripper {position}")
     if not gripper.move_to_position(position):
         raise RuntimeError(f"{name}: gripper goal was not accepted")
@@ -188,10 +150,8 @@ def move_to_pose_goal(
     position_tolerance: float,
     orientation_tolerance: float,
 ) -> None:
-    """Move the end effector to a pose in the `base_link` frame."""
     node.get_logger().info(
-        f"{name}: pose goal position={list(position)}, "
-        f"quat_xyzw={list(quat_xyzw)}"
+        f"{name}: pose goal position={list(position)}, quat_xyzw={list(quat_xyzw)}"
     )
     moveit2.move_to_pose(
         position=position,
@@ -238,9 +198,7 @@ def move_to_pose_goal_with_retries(
                 node.get_logger().warning(
                     f"{name}: MoveIt cannot plan; moving through the controller"
                 )
-                if not jogger.move_to(
-                    fallback_joint_positions_deg, duration_sec=5.0
-                ):
+                if not jogger.move_to(fallback_joint_positions_deg, duration_sec=5.0):
                     raise
                 return
             node.get_logger().warning(
@@ -260,11 +218,6 @@ def move_to_joint_goal_with_retries(
     planning_attempts: int,
     jogger: "ControllerJogger | None" = None,
 ) -> None:
-    """Move the arm, retrying goals MoveIt aborts right after a trajectory.
-
-    If MoveIt cannot plan at all - which happens when the arm rests outside its
-    joint limits - the arm is commanded straight through the controller instead.
-    """
     for attempt in range(1, planning_attempts + 1):
         try:
             move_to_joint_goal(
@@ -338,9 +291,7 @@ def build_tower(
                 jogger=jogger,
             )
             previous_positions = step.joint_positions_deg
-        move_gripper(
-            gripper=gripper, node=node, name=step.name, position=step.gripper
-        )
+        move_gripper(gripper=gripper, node=node, name=step.name, position=step.gripper)
 
     # Finale: present the tower and clap.
     move_to_pose_goal_with_retries(
